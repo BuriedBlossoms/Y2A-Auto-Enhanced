@@ -135,34 +135,14 @@ def _remove_redundant_original_url(text: str, original_url: str) -> str:
     return _normalize_multiline_text("\n".join(cleaned_lines))
 
 
+
 def format_bilibili_description(
     base_desc: str,
-    original_url: str = "",
-    original_uploader: str = "",
-    original_upload_date: str = "",
-    append_repost_notice: bool = True,
     max_len: int = BILIBILI_DESCRIPTION_LIMIT,
 ) -> str:
-    summary = _remove_redundant_original_url(base_desc, original_url)
-    is_repost = bool(original_url or original_uploader or original_upload_date)
-    if not is_repost or not append_repost_notice:
-        return _truncate_multiline_text(summary, max_len)
+    description = (base_desc or "").strip()
+    return _truncate_multiline_text(description, max(0, max_len))
 
-    notice_parts = ["本视频转载自YouTube"]
-    if original_upload_date:
-        notice_parts.append(f"原始上传时间：{original_upload_date}")
-    if original_uploader:
-        notice_parts.append(f"UP主：{original_uploader}")
-    repost_notice = "，".join(notice_parts)
-
-    if not summary:
-        return _truncate_multiline_text(repost_notice, max_len)
-
-    remain_len = max(0, max_len - len(repost_notice) - 2)
-    summary = _truncate_multiline_text(summary, remain_len)
-    if not summary:
-        return _truncate_multiline_text(repost_notice, max_len)
-    return f"{repost_notice}\n\n{summary}"
 
 
 def _extract_response_code_from_exception(exc: Exception) -> Optional[int]:
@@ -358,10 +338,7 @@ class BilibiliUploader:
             safe_title_limit = int(title_limit or BILIBILI_TITLE_LIMIT)
             safe_desc_limit = int(description_limit or BILIBILI_DESCRIPTION_LIMIT)
             safe_title = _compact_text(title or "", safe_title_limit)
-            safe_desc = _truncate_multiline_text(
-                _remove_redundant_original_url(description or "", youtube_url or ""),
-                safe_desc_limit,
-            )
+            safe_desc = _truncate_multiline_text(description or "", safe_desc_limit)
             safe_tags = [str(t).strip()[:20] for t in (tags or []) if str(t).strip()]
             safe_tags = safe_tags[:12]
 

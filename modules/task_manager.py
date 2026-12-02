@@ -1389,6 +1389,7 @@ def init_db():
         video_title_translated TEXT,
         description_original TEXT,
         description_translated TEXT,
+        description_custom TEXT,
         tags_generated TEXT,  -- JSON list
         recommended_partition_id TEXT,
         selected_partition_id TEXT,
@@ -1451,6 +1452,11 @@ def init_db():
         if 'subtitle_qc_score' not in columns:
             cursor.execute("ALTER TABLE tasks ADD COLUMN subtitle_qc_score REAL")
             logger.info("数据库升级：添加subtitle_qc_score字段")
+            conn.commit()
+
+        if 'description_custom' not in columns:
+            cursor.execute("ALTER TABLE tasks ADD COLUMN description_custom TEXT")
+            logger.info("数据库升级：添加description_custom字段")
             conn.commit()
 
         if 'subtitle_qc_checked_at' not in columns:
@@ -1722,6 +1728,15 @@ def add_task(youtube_url, upload_target=None):
     task_id = str(uuid.uuid4())
     normalized_target = normalize_upload_target(upload_target)
     conn = get_db_connection()
+    description_custom = ''
+
+    try:
+        from modules.description_templates import get_description_template
+
+        default_template = get_description_template()
+        description_custom = default_template.get('content', '') or ''
+    except Exception as e:
+        logger.warning(f"读取默认简介模板失败: {e}")
     
     try:
         if not upload_target:
@@ -1732,8 +1747,8 @@ def add_task(youtube_url, upload_target=None):
             except Exception:
                 normalized_target = UPLOAD_TARGET_ACFUN
         conn.execute(
-            'INSERT INTO tasks (id, youtube_url, upload_target, status) VALUES (?, ?, ?, ?)',
-            (task_id, youtube_url, normalized_target, TASK_STATES['PENDING'])
+            'INSERT INTO tasks (id, youtube_url, upload_target, status, description_custom) VALUES (?, ?, ?, ?, ?)',
+            (task_id, youtube_url, normalized_target, TASK_STATES['PENDING'], description_custom)
         )
         conn.commit()
         logger.info(f"新任务添加成功, ID: {task_id}, URL: {youtube_url}, 平台: {normalized_target}")
@@ -1820,6 +1835,7 @@ def update_task(task_id, silent=False, **kwargs):
         'video_title_translated': 'video_title_translated = ?',
         'description_original': 'description_original = ?',
         'description_translated': 'description_translated = ?',
+        'description_custom': 'description_custom = ?',
         'tags_generated': 'tags_generated = ?',
         'recommended_partition_id': 'recommended_partition_id = ?',
         'selected_partition_id': 'selected_partition_id = ?',
@@ -8739,7 +8755,11 @@ class TaskProcessor:
         
         # 优先使用翻译后的标题和描述，如果没有则使用原始内容
         title = task.get('video_title_translated', '') or task.get('video_title_original', '')
-        description = task.get('description_translated', '') or task.get('description_original', '')
+        description = (
+            task.get('description_custom', '')
+            or task.get('description_translated', '')
+            or task.get('description_original', '')
+        )
         
         # 获取AI生成的标签
         tags_string = ""
@@ -9468,7 +9488,7 @@ class TaskProcessor:
         video_path = task.get('video_path_local', '') if task else ''
         cover_path = task.get('cover_path_local', '') if task else ''
         title = (task.get('video_title_translated', '') or task.get('video_title_original', '')) if task else ''
-        description = (task.get('description_translated', '') or task.get('description_original', '')) if task else ''
+        description = (task.get('description_custom', '')) if task else ''
         partition_id = _get_task_partition_id(task, UPLOAD_TARGET_ACFUN, prefer_selected=True) if task else ''
         missing_translation_fields = _get_missing_required_translation_fields(task, self.config)
         if missing_translation_fields:
@@ -9640,6 +9660,32 @@ class TaskProcessor:
         
         # 创建上传器并执行上传
         try:
+                    # 渲染自定义简介模板
+            try:
+                description_custom = task.get('description_custom', '') or ''
+                description = ''
+                if description_custom.strip():
+                    from modules.description_templates import render_description_template
+
+                    template_variables = {
+                        'title': task.get('video_title_original', '') or '',
+                        'title_translated': task.get('video_title_translated', '') or '',
+                        'channel': original_uploader,
+                        'upload_date': original_upload_date,
+                        'url': original_url,
+                        'description_original': task.get('description_original', '') or '',
+                        'description_translated': task.get('description_translated', '') or ''
+                    }
+
+                    description = render_description_template(
+                        description_custom,
+                        template_variables
+                    )
+
+            except Exception as e:
+                task_logger.warning(f"简介模板渲染失败，本次上传将不附带简介: {e}")
+                description = ''
+                
             uploader = AcfunUploader(cookie_file=acfun_cookies_path)
             
             cancel_event = get_task_cancel_event(task_id)
@@ -9651,10 +9697,6 @@ class TaskProcessor:
                 description=description,
                 tags=tags,
                 partition_id=partition_id,
-                original_url=original_url,
-                original_uploader=original_uploader,
-                original_upload_date=original_upload_date,
-                upload_append_repost_notice=bool(self.config.get('UPLOAD_APPEND_REPOST_NOTICE', True)),
                 task_id=task_id,
                 cover_mode=cover_mode,
                 cancel_event=cancel_event
@@ -9712,7 +9754,7 @@ class TaskProcessor:
         video_path = task.get('video_path_local', '') if task else ''
         cover_path = task.get('cover_path_local', '') if task else ''
         title = (task.get('video_title_translated', '') or task.get('video_title_original', '')) if task else ''
-        description = (task.get('description_translated', '') or task.get('description_original', '')) if task else ''
+        description = (task.get('description_custom', '')) if task else ''
         upload_target = _get_task_upload_target(task)
         effective_limits = _get_effective_metadata_limits(upload_target)
         partition_id = ''
@@ -9776,17 +9818,35 @@ class TaskProcessor:
                 task_logger.error(f"读取视频元数据失败: {str(e)}")
 
         # bilibili 转载页会单独展示 source，这里只保留说明文案和正文，避免 URL 重复出现。
+                # 渲染用户自定义简介模板
+        description_custom = task.get('description_custom', '') or ''
+        description = ''
+
+        if description_custom.strip():
+            from modules.description_templates import render_description_template
+
+            template_variables = {
+                'title': task.get('video_title_original', '') or '',
+                'title_translated': task.get('video_title_translated', '') or '',
+                'channel': original_uploader,
+                'upload_date': original_upload_date,
+                'url': original_url,
+                'description_original': task.get('description_original', '') or '',
+                'description_translated': task.get('description_translated', '') or ''
+            }
+
+            description = render_description_template(
+                description_custom,
+                template_variables
+            )
         try:
             from modules.bilibili_uploader import format_bilibili_description
 
             description = format_bilibili_description(
                 base_desc=description,
-                original_url=original_url,
-                original_uploader=original_uploader,
-                original_upload_date=original_upload_date,
-                append_repost_notice=bool(self.config.get('UPLOAD_APPEND_REPOST_NOTICE', True)),
                 max_len=effective_limits['description_limit'],
             )
+
         except Exception as e:
             task_logger.warning(f"构建bilibili投稿简介失败，回退原简介: {e}")
 

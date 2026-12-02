@@ -12,6 +12,7 @@ import shutil
 import time
 import uuid
 import threading
+import subprocess
 
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
@@ -60,6 +61,12 @@ from modules.notifications import (
     get_global_notification_service,
     iter_enabled_channel_ids,
     validate_channel_config_fields,
+)
+from modules.description_templates import (
+    load_description_templates,
+    save_description_templates,
+    get_description_template,
+    render_description_template,
 )
 from apscheduler.schedulers.background import BackgroundScheduler
 
@@ -2321,6 +2328,33 @@ def _resolve_edit_task_action(form):
     _default = form.get('default_action') or 'save_metadata'
     return (_default or 'save_metadata').strip().lower()
 
+def get_video_info(task_id):
+    """读取任务对应的视频元信息"""
+
+    try:
+        task_dir = os.path.join(get_app_subdir('downloads'), str(task_id))
+        info_path = os.path.join(task_dir, 'video.info.json')
+
+        if not os.path.isfile(info_path):
+            return {}
+
+        with open(info_path, 'r', encoding='utf-8') as f:
+            info = json.load(f)
+
+        upload_date = info.get('upload_date', '')
+        if upload_date and len(upload_date) == 8:
+            upload_date = (
+                f'{upload_date[:4]}-{upload_date[4:6]}-{upload_date[6:8]}'
+            )
+
+        return {
+            'channel': info.get('channel') or info.get('uploader') or '未知',
+            'upload_date': upload_date or '未知'
+        }
+
+    except Exception as e:
+        logger.warning(f"读取任务 {task_id} 视频信息失败: {e}")
+        return {}
 
 @app.route('/tasks/<task_id>/edit', methods=['GET', 'POST'])
 @login_required
@@ -2360,7 +2394,7 @@ def edit_task(task_id):
         upload_target = str(task.get('upload_target') or 'acfun').lower()
         # 处理表单提交
         video_title = request.form.get('video_title_translated', '')
-        description = request.form.get('description_translated', '')
+        description_custom = request.form.get('description_custom', '')
         legacy_partition_id = request.form.get('selected_partition_id', '')
         partition_id_acfun = request.form.get('selected_partition_id_acfun', '')
         partition_id_bilibili = request.form.get('selected_partition_id_bilibili', '')
@@ -2376,7 +2410,7 @@ def edit_task(task_id):
         # 更新任务信息
         update_data = {
             'video_title_translated': video_title,
-            'description_translated': description,
+            'description_custom': description_custom,
             'selected_partition_id_acfun': partition_id_acfun,
             'selected_partition_id_bilibili': partition_id_bilibili,
             'tags_generated': tags_json,
@@ -2474,9 +2508,12 @@ def edit_task(task_id):
         has_cover_preview = bool(task.get('cover_path_local'))
         is_custom_cover_active = False
         current_cover_filename = os.path.basename(str(task.get('cover_path_local') or ''))
+
+    video_info = get_video_info(task_id)
     
     return render_template(
         'edit_task.html', 
+        video_info=video_info,
         task=task, 
         id_mapping=id_mapping, 
         acfun_id_mapping=acfun_id_mapping,
@@ -2490,6 +2527,63 @@ def edit_task(task_id):
         is_custom_cover_active=is_custom_cover_active,
         current_cover_filename=current_cover_filename
     )
+
+@app.route('/task/<task_id>/open-log', methods=['POST'])
+def open_task_log(task_id):
+    """在独立 PowerShell 窗口中实时查看任务日志"""
+
+    task = get_task(task_id)
+    if not task:
+        flash('任务不存在', 'danger')
+        return redirect(url_for('tasks'))
+
+    try:
+        # Validate task ID
+        task_uuid = str(uuid.UUID(task_id))
+
+        # Use the project's existing path management
+        log_dir = os.path.abspath(get_app_subdir('logs'))
+        log_path = os.path.abspath(
+            os.path.join(log_dir, f'task_{task_uuid}.log')
+        )
+
+        if os.path.dirname(log_path) != log_dir:
+            flash('日志路径无效', 'danger')
+            return redirect(url_for('edit_task', task_id=task_id))
+
+        if not os.path.isfile(log_path):
+            flash('该任务的日志文件不存在', 'warning')
+            return redirect(url_for('edit_task', task_id=task_id))
+
+        escaped_path = log_path.replace("'", "''")
+
+        command = (
+            "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); "
+            "chcp 65001 > $null; "
+            f"Write-Host 'Task Log: {task_uuid}' -ForegroundColor Cyan; "
+            f"Get-Content -LiteralPath '{escaped_path}' -Encoding UTF8 -Tail 100 -Wait"
+        )       
+
+        subprocess.Popen(
+            [
+                'powershell.exe',
+                '-NoProfile',
+                '-NoExit',
+                '-Command',
+                command
+            ],
+            creationflags=subprocess.CREATE_NEW_CONSOLE
+        )
+
+        flash('已打开实时日志窗口', 'success')
+
+    except (ValueError, TypeError, AttributeError):
+        flash('无效的任务 ID', 'danger')
+    except Exception as e:
+        logger.error(f"打开任务 {task_id} 日志失败: {e}")
+        flash(f'无法打开日志窗口: {e}', 'danger')
+
+    return redirect(url_for('edit_task', task_id=task_id))
 
 @app.route('/tasks/<task_id>/cover')
 @login_required
@@ -4577,7 +4671,188 @@ def cookie_refresh_needed():
     except Exception as e:
         logger.error(f"处理Cookie刷新需求失败: {str(e)}")
         return jsonify({'error': '处理失败，请稍后重试'}), 500
+@app.route('/api/description-templates', methods=['GET'])
+@login_required
+def get_description_templates_api():
+    try:
+        return jsonify({
+            'success': True,
+            **load_description_templates()
+        }), 200
+    except Exception as e:
+        logger.error(f"读取简介模板失败: {e}")
+        return jsonify({
+            'success': False,
+            'message': '读取简介模板失败'
+        }), 500
 
+
+@app.route('/api/description-templates', methods=['POST'])
+@login_required
+def create_description_template_api():
+    try:
+        data = request.get_json(silent=True) or {}
+        name = str(data.get('name') or '').strip()
+        content = data.get('content')
+
+        if not name or not isinstance(content, str):
+            return jsonify({
+                'success': False,
+                'message': '模板名称和内容不能为空'
+            }), 400
+
+        templates_data = load_description_templates()
+        template = {
+            'id': str(uuid.uuid4()),
+            'name': name,
+            'content': content
+        }
+
+        templates_data['templates'].append(template)
+        save_description_templates(templates_data)
+
+        return jsonify({
+            'success': True,
+            'template': template
+        }), 201
+
+    except Exception as e:
+        logger.error(f"新增简介模板失败: {e}")
+        return jsonify({
+            'success': False,
+            'message': '新增简介模板失败'
+        }), 500
+
+
+@app.route('/api/description-templates/<template_id>', methods=['PUT'])
+@login_required
+def update_description_template_api(template_id):
+    try:
+        data = request.get_json(silent=True) or {}
+        templates_data = load_description_templates()
+
+        template = next(
+            (item for item in templates_data['templates']
+             if item['id'] == template_id),
+            None
+        )
+
+        if not template:
+            return jsonify({
+                'success': False,
+                'message': '模板不存在'
+            }), 404
+
+        name = data.get('name', template['name'])
+        content = data.get('content', template['content'])
+
+        if not isinstance(name, str) or not name.strip():
+            return jsonify({
+                'success': False,
+                'message': '模板名称不能为空'
+            }), 400
+
+        if not isinstance(content, str):
+            return jsonify({
+                'success': False,
+                'message': '模板内容格式错误'
+            }), 400
+
+        template['name'] = name.strip()
+        template['content'] = content
+
+        save_description_templates(templates_data)
+
+        return jsonify({
+            'success': True,
+            'template': template
+        }), 200
+
+    except Exception as e:
+        logger.error(f"修改简介模板失败: {e}")
+        return jsonify({
+            'success': False,
+            'message': '修改简介模板失败'
+        }), 500
+
+
+@app.route('/api/description-templates/<template_id>', methods=['DELETE'])
+@login_required
+def delete_description_template_api(template_id):
+    try:
+        templates_data = load_description_templates()
+        templates = templates_data['templates']
+
+        if len(templates) <= 1:
+            return jsonify({
+                'success': False,
+                'message': '至少需要保留一个简介模板'
+            }), 400
+
+        template = next(
+            (item for item in templates if item['id'] == template_id),
+            None
+        )
+
+        if not template:
+            return jsonify({
+                'success': False,
+                'message': '模板不存在'
+            }), 404
+
+        templates_data['templates'] = [
+            item for item in templates
+            if item['id'] != template_id
+        ]
+
+        if templates_data['default_template_id'] == template_id:
+            templates_data['default_template_id'] = templates_data['templates'][0]['id']
+
+        save_description_templates(templates_data)
+
+        return jsonify({
+            'success': True,
+            'message': '模板已删除'
+        }), 200
+
+    except Exception as e:
+        logger.error(f"删除简介模板失败: {e}")
+        return jsonify({
+            'success': False,
+            'message': '删除简介模板失败'
+        }), 500
+
+
+@app.route('/api/description-templates/<template_id>/default', methods=['POST'])
+@login_required
+def set_default_description_template_api(template_id):
+    try:
+        templates_data = load_description_templates()
+
+        if not any(
+            item['id'] == template_id
+            for item in templates_data['templates']
+        ):
+            return jsonify({
+                'success': False,
+                'message': '模板不存在'
+            }), 404
+
+        templates_data['default_template_id'] = template_id
+        save_description_templates(templates_data)
+
+        return jsonify({
+            'success': True,
+            'default_template_id': template_id
+        }), 200
+
+    except Exception as e:
+        logger.error(f"设置默认简介模板失败: {e}")
+        return jsonify({
+            'success': False,
+            'message': '设置默认简介模板失败'
+        }), 500
+    
 if __name__ == '__main__':
     runtime = None
     try:
@@ -4591,3 +4866,4 @@ if __name__ == '__main__':
         logger.error(f"服务启动失败: {str(e)}")
     finally:
         shutdown_application(runtime)
+

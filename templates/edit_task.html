@@ -27,6 +27,16 @@
                         </p>
                         <p><strong>目标平台:</strong> {{ '双平台' if (upload_target|default('acfun')) == 'both' else ('bilibili' if (upload_target|default('acfun')) == 'bilibili' else 'AcFun') }}</p>
                         <p><strong>YouTube网址:</strong> <a href="{{ task.youtube_url }}" target="_blank" rel="noopener">{{ task.youtube_url }}</a></p>
+                        <hr>
+
+                        <form action="{{ url_for('open_task_log', task_id=task.id) }}"
+                              method="POST"
+                              target="_blank">
+                            <button type="submit" class="btn btn-outline-primary w-100">
+                                <i class="bi bi-terminal me-1"></i>
+                                打开实时日志
+                            </button>
+                        </form>
                     </div>
                 </div>
                 
@@ -169,54 +179,183 @@
                     </div>
                 {% endif %}
             </div>
-            
             <!-- 右侧编辑表单 -->
             <div class="col-md-8">
-                <form method="post" action="{{ url_for('edit_task', task_id=task.id) }}" id="task-edit-form">
+                        <!-- Description template data -->
+                <div id="description-template-data"
+                     data-csrf-token="{{ session.get('csrf_token', '') }}"
+                     data-title="{{ task.get('video_title_original', '') or '' }}"
+                     data-title-translated="{{ task.get('video_title_translated', '') or '' }}"
+                     data-channel="{{ video_info.get('channel', '') or '' }}"
+                     data-upload-date="{{ video_info.get('upload_date', '') or '' }}"
+                     data-url="{{ task.get('youtube_url', '') or '' }}"
+                     data-description-original="{{ task.get('description_original', '') or '' }}"
+                     data-description-translated="{{ task.get('description_translated', '') or '' }}">
+                </div>
+
+                <!-- Description template modal -->
+                <div class="modal fade" id="description-template-modal" tabindex="-1">
+                    <div class="modal-dialog modal-lg">
+                        <div class="modal-content">
+                            <div class="modal-header">
+                                <h5 class="modal-title">简介模板管理</h5>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                            </div>
+                        
+                            <div class="modal-body">
+                                <div class="mb-3">
+                                    <label class="form-label">模板列表</label>
+                                    <select class="form-select" id="managed-template-select"></select>
+                                </div>
+                            
+                                <div class="mb-3">
+                                    <label class="form-label">模板名称</label>
+                                    <input type="text" class="form-control" id="managed-template-name">
+                                </div>
+                            
+                                <div class="mb-3">
+                                    <label class="form-label">模板内容</label>
+                                    <textarea class="form-control"
+                                              id="managed-template-content"
+                                              rows="12"></textarea>
+                                </div>
+                            
+                                <div class="mb-3">
+                                    <label class="form-label">可用变量</label>
+                                    <div class="form-text mb-2">
+                                        可以将以下变量复制到简介模板中，上传时会自动替换为对应内容。
+                                    </div>
+                                
+                                    <div class="border rounded p-3">
+                                        <div><code>{{ '{{title}}' }}</code>：原始视频标题</div>
+                                        <div><code>{{ '{{title_translated}}' }}</code>：翻译后的视频标题</div>
+                                        <div><code>{{ '{{channel}}' }}</code>：原视频作者</div>
+                                        <div><code>{{ '{{upload_date}}' }}</code>：原视频发布日期</div>
+                                        <div><code>{{ '{{url}}' }}</code>：原视频链接</div>
+                                        <div><code>{{ '{{description_original}}' }}</code>：原始视频简介</div>
+                                        <div><code>{{ '{{description_translated}}' }}</code>：自动翻译后的简介</div>
+                                    </div>
+                                </div>
+                            </div>
+                        
+                            <div class="modal-footer">
+                                <button type="button" class="btn btn-outline-danger me-auto"
+                                        id="delete-description-template">删除模板</button>
+                                <button type="button" class="btn btn-outline-secondary"
+                                        id="set-default-description-template">设为默认</button>
+                                <button type="button" class="btn btn-outline-secondary"
+                                        id="new-description-template">新建模板</button>
+                                <button type="button" class="btn btn-primary"
+                                        id="save-description-template">保存模板</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+            
+                <form method="post"
+                      action="{{ url_for('edit_task', task_id=task.id) }}"
+                      id="task-edit-form">
+            
                     <input type="hidden" name="default_action" value="save_metadata">
+            
                     <div class="card mb-4">
                         <div class="card-header">
                             编辑视频信息
                         </div>
+                    
                         <div class="card-body">
                             {% if task.error_message %}
                                 <div class="alert alert-warning">
-                                    <i class="bi bi-exclamation-triangle me-1"></i>{{ task.error_message }}
+                                    <i class="bi bi-exclamation-triangle me-1"></i>
+                                    {{ task.error_message }}
                                 </div>
                             {% endif %}
-                            <div class="mb-3">
-                                <label for="video_title_translated" class="form-label">视频标题</label>
-                                <input type="text" class="form-control" id="video_title_translated" name="video_title_translated" 
-                                       value="{{ task.video_title_translated or task.video_title_original }}" required>
-                                {% if (upload_target|default('acfun')) in ['acfun', 'bilibili', 'both'] %}
-                                    <div class="form-text" id="metadata-title-hint"></div>
-                                {% endif %}
-                                {% if not task.video_title_translated and task.video_title_original %}
-                                    <div class="form-text text-warning">
-                                        当前显示的是原标题。自动翻译未成功，请确认或手动修改后再上传。
-                                    </div>
-                                {% elif task.video_title_original %}
-                                    <div class="form-text">原始标题: {{ task.video_title_original }}</div>
-                                {% endif %}
-                            </div>
                             
+                            <!-- 视频简介 -->
                             <div class="mb-3">
-                                <label for="description_translated" class="form-label">视频描述</label>
-                                <textarea class="form-control" id="description_translated" name="description_translated" 
-                                          rows="10">{{ task.description_translated or task.description_original }}</textarea>
-                                {% if not task.description_translated and task.description_original %}
-                                    <div class="form-text text-warning">
-                                        当前显示的是原始简介。自动翻译未成功，请确认或手动修改后再上传。
+                                <label for="description_custom" class="form-label">
+                                    简介
+                                </label>
+                            
+                                <div class="d-flex gap-2 mb-2">
+                                    <select class="form-select" id="description-template-select">
+                                        <option value="">选择简介模板</option>
+                                    </select>
+                                
+                                    <button type="button"
+                                            class="btn btn-outline-secondary text-nowrap"
+                                            id="manage-description-templates">
+                                        管理模板
+                                    </button>
+                                </div>
+                            
+                                <textarea class="form-control"
+                                    id="description_custom"
+                                    name="description_custom">{{ task.description_custom or '' }}</textarea>
+                                
+                                <div class="mt-2">
+                                    <div class="d-flex justify-content-between align-items-center mb-2">
+                                        <div class="form-text">
+                                            支持使用以下变量，上传时会自动替换为对应内容。
+                                        </div>
+                                    
+                                        <button type="button"
+                                                class="btn btn-sm btn-outline-primary"
+                                                id="preview-description">
+                                            <i class="bi bi-eye me-1"></i>预览
+                                        </button>
+                                    </div>
+
+                                    <div class="border rounded p-3">
+                                        <div><code>{{ '{{title}}' }}</code>：原始视频标题</div>
+                                        <div><code>{{ '{{title_translated}}' }}</code>：翻译后的视频标题</div>
+                                        <div><code>{{ '{{channel}}' }}</code>：原视频作者</div>
+                                        <div><code>{{ '{{upload_date}}' }}</code>：原视频发布日期</div>
+                                        <div><code>{{ '{{url}}' }}</code>：原视频链接</div>
+                                        <div><code>{{ '{{description_original}}' }}</code>：原始视频简介</div>
+                                        <div><code>{{ '{{description_translated}}' }}</code>：自动翻译后的简介</div>
+                                    </div>
+                                </div>
+                                
+                                <!-- 简介预览 -->
+                                <div id="description-preview-container" class="mt-3" hidden>
+                                    <div class="card">
+                                        <div class="card-header d-flex justify-content-between align-items-center">
+                                            <span>预览</span>
+                                        
+                                            <button type="button"
+                                                    class="btn-close"
+                                                    id="close-description-preview"></button>
+                                        </div>
+                                    
+                                        <div class="card-body">
+                                            <pre id="description-preview-content"
+                                                 class="mb-0 text-break"
+                                                 style="white-space: pre-wrap; overflow-wrap: anywhere;"></pre>
+                                        </div>
+                                    </div>
+                                </div>
+                            
+                                {% if not task.description_translated and task.description_original and not task.description_custom %}
+                                    <div class="form-text text-warning mt-2">
+                                        未执行自动翻译，请确认或手动修改后再上传
                                     </div>
                                 {% endif %}
+                                
                                 {% if (upload_target|default('acfun')) in ['acfun', 'bilibili', 'both'] %}
                                     <div class="form-text" id="metadata-description-hint"></div>
                                 {% endif %}
+                                
+                                <!-- 原始简介 -->
                                 {% if task.description_original %}
-                                    <button type="button" class="btn btn-sm btn-outline-secondary mt-2" data-bs-toggle="collapse" 
+                                    <button type="button"
+                                            class="btn btn-sm btn-outline-secondary mt-2"
+                                            data-bs-toggle="collapse"
                                             data-bs-target="#original-description">
                                         显示/隐藏原始描述
                                     </button>
+                                
                                     <div class="collapse mt-2" id="original-description">
                                         <div class="card card-body bg-light">
                                             <pre>{{ task.description_original }}</pre>
@@ -224,6 +363,20 @@
                                     </div>
                                 {% endif %}
                             </div>
+                        
+                            <hr>
+                        
+                            <!-- 原视频信息 -->
+                            <div class="mb-2">
+                                <strong>视频作者：</strong>
+                                {{ video_info.get('channel', '未知') }}
+                            </div>
+                        
+                            <div class="mb-2">
+                                <strong>上传日期：</strong>
+                                {{ video_info.get('upload_date', '未知') }}
+                            </div>
+                        
                         </div>
                     </div>
                     
@@ -361,146 +514,502 @@
 
 {% block extra_js %}
 <script>
-    document.addEventListener('DOMContentLoaded', function() {
-        var _platformConfig = {
-            'both':     { titleSoft: 50,  titleHard: 50,  descSoft: 1000, descHard: 1000, titleMsg: '已开启双平台投稿，标题按共同最低限制 50 字执行，超出部分会在上传时自动截断。', descMsg: '已开启双平台投稿，简介按共同最低限制 1000 字执行，超出部分会在上传时自动截断。' },
-            'bilibili': { titleSoft: 80,  titleHard: 80,  descSoft: 2000, descHard: 2000, titleMsg: 'bilibili 标题上限为 80 字，超出部分会在上传时自动截断。', descMsg: 'bilibili 简介上限为 2000 字，超出部分会在上传时自动截断。' },
-            'acfun':    { titleSoft: 50,  titleHard: 50,  descSoft: 1000, descHard: 1000, titleMsg: 'AcFun 标题上限为 50 字，超出部分会在上传时自动截断。', descMsg: 'AcFun 简介上限为 1000 字，超出部分会在上传时自动截断。' }
+
+document.addEventListener('DOMContentLoaded', function() {
+    const container = document.querySelector('.edit-task-container');
+
+    const platformConfig = {
+        'both': {
+            titleSoft: 50,
+            titleHard: 50,
+            descSoft: 1000,
+            descHard: 1000,
+            titleMsg: '已开启双平台投稿，标题按共同最低限制 50 字执行。',
+            descMsg: '已开启双平台投稿，简介按共同最低限制 1000 字执行'
+        },
+        'bilibili': {
+            titleSoft: 80,
+            titleHard: 80,
+            descSoft: 2000,
+            descHard: 2000,
+            titleMsg: 'bilibili 标题上限为 80 字',
+            descMsg: 'bilibili 简介上限为 2000 字'
+        },
+        'acfun': {
+            titleSoft: 50,
+            titleHard: 50,
+            descSoft: 1000,
+            descHard: 1000,
+            titleMsg: 'AcFun 标题上限为 50 字',
+            descMsg: 'AcFun 简介上限为 1000 字'
+        }
+    };
+
+    const cfg = platformConfig[container.dataset.uploadTarget] || platformConfig['acfun'];
+
+    const titleInput = document.getElementById('video_title_translated');
+    const descriptionInput = document.getElementById('description_custom');
+    const titleHint = document.getElementById('metadata-title-hint');
+    const descriptionHint = document.getElementById('metadata-description-hint');
+
+    const templateData = document.getElementById('description-template-data');
+
+    function updateLimitHint(text, hintEl, baseText, softLimit, hardLimit) {
+        if (!hintEl) {
+            return;
+        }
+
+        const length = text.length;
+        hintEl.textContent = `${baseText} 当前 ${length}`;
+        hintEl.classList.toggle('text-warning', length > softLimit);
+        hintEl.classList.toggle('text-danger', length > hardLimit);
+    }
+
+    function renderDescription(templateText) {
+        const variables = {
+            title: templateData.dataset.title,
+            title_translated: titleInput ? titleInput.value : templateData.dataset.titleTranslated,
+            channel: templateData.dataset.channel,
+            upload_date: templateData.dataset.uploadDate,
+            url: templateData.dataset.url,
+            description_original: templateData.dataset.descriptionOriginal,
+            description_translated: templateData.dataset.descriptionTranslated
         };
-        var _cfg = _platformConfig[document.querySelector('.edit-task-container').dataset.uploadTarget] || _platformConfig['acfun'];
 
-        const titleInput = document.getElementById('video_title_translated');
-        const descriptionTextarea = document.getElementById('description_translated');
-        const titleHint = document.getElementById('metadata-title-hint');
-        const descriptionHint = document.getElementById('metadata-description-hint');
-
-        function updateLimitHint(field, hintEl, baseText, softLimit, hardLimit) {
-            if (!field || !hintEl) {
-                return;
+        return templateText.replace(
+            /\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g,
+            function(match, key) {
+                return Object.prototype.hasOwnProperty.call(variables, key)
+                    ? String(variables[key] || '')
+                    : match;
             }
-            const length = field.value.length;
-            hintEl.textContent = `${baseText} 当前 ${length}。`;
-            hintEl.classList.toggle('text-warning', length > softLimit);
-            hintEl.classList.toggle('text-danger', length > hardLimit);
+        );
+    }
+    function getDescriptionLimit() {
+        const target = document.querySelector('.edit-task-container').dataset.uploadTarget;
+
+        if (target === 'bilibili') return 2000;
+        if (target === 'both') return 1000;
+        return 1000;
+    }
+
+    function truncateDescription(text) {
+        const limit = getDescriptionLimit();
+        const chars = Array.from(text);
+
+        return {
+            text: chars.slice(0, limit).join(''),
+            originalLength: chars.length,
+            truncated: chars.length > limit,
+            limit: limit
+        };
+    }
+    function updateDescriptionHint(result) {
+        const hint = document.getElementById('metadata-description-hint');
+
+        if (!hint) return;
+
+        const target = document.querySelector('.edit-task-container').dataset.uploadTarget;
+        const platformName = target === 'bilibili' ? 'bilibili' :
+                             target === 'both' ? '双平台' : 'AcFun';
+
+        const message = `${platformName} 简介上限为 ${result.limit} 字，当前 ${result.originalLength} 字`;
+
+        hint.textContent = message + (result.truncated ? ' 已截断。' : '');
+        hint.classList.toggle('text-warning', result.truncated);
+        hint.classList.remove('text-danger');
+    }
+
+    function updateDescriptionLimitHint() {
+        if (!descriptionInput || !descriptionHint) {
+            return;
         }
 
-        if (titleInput && titleHint) {
-            titleInput.addEventListener('input', function() {
-                updateLimitHint(titleInput, titleHint, _cfg.titleMsg, _cfg.titleSoft, _cfg.titleHard);
-            });
-            updateLimitHint(titleInput, titleHint, _cfg.titleMsg, _cfg.titleSoft, _cfg.titleHard);
-        }
+        const previewText = renderDescription(descriptionInput.value);
 
-        if (descriptionTextarea && descriptionHint) {
-            descriptionTextarea.addEventListener('input', function() {
-                updateLimitHint(
-                    descriptionTextarea,
-                    descriptionHint,
-                    _cfg.descMsg,
-                    _cfg.descSoft,
-                    _cfg.descHard
-                );
-            });
+        updateLimitHint(
+            previewText,
+            descriptionHint,
+            cfg.descMsg,
+            cfg.descSoft,
+            cfg.descHard
+        );
+    }
+
+    if (titleInput && titleHint) {
+        titleInput.addEventListener('input', function() {
             updateLimitHint(
-                descriptionTextarea,
-                descriptionHint,
-                _cfg.descMsg,
-                _cfg.descSoft,
-                _cfg.descHard
+                titleInput.value,
+                titleHint,
+                cfg.titleMsg,
+                cfg.titleSoft,
+                cfg.titleHard
+            );
+
+            updateDescriptionLimitHint();
+        });
+
+        updateLimitHint(
+            titleInput.value,
+            titleHint,
+            cfg.titleMsg,
+            cfg.titleSoft,
+            cfg.titleHard
+        );
+    }
+
+    if (descriptionInput && descriptionHint) {
+        descriptionInput.addEventListener('input', updateDescriptionLimitHint);
+        updateDescriptionLimitHint();
+    }
+
+    // Description template management
+    const api = '/api/description-templates';
+
+    const templateSelect = document.getElementById('description-template-select');
+    const manageButton = document.getElementById('manage-description-templates');
+    const previewButton = document.getElementById('preview-description');
+    const previewContainer = document.getElementById('description-preview-container');
+    const previewContent = document.getElementById('description-preview-content');
+
+    const modalElement = document.getElementById('description-template-modal');
+    const modal = new bootstrap.Modal(modalElement);
+
+    const managedSelect = document.getElementById('managed-template-select');
+    const nameInput = document.getElementById('managed-template-name');
+    const contentInput = document.getElementById('managed-template-content');
+
+    const newButton = document.getElementById('new-description-template');
+    const saveButton = document.getElementById('save-description-template');
+    const deleteButton = document.getElementById('delete-description-template');
+    const defaultButton = document.getElementById('set-default-description-template');
+
+    const csrfToken = templateData.dataset.csrfToken;
+
+    let templates = [];
+    let defaultTemplateId = null;
+    let currentTemplateId = null;
+
+    async function apiRequest(url, method = 'GET', data = null) {
+        const options = {
+            method: method,
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRF-Token': csrfToken
+            }
+        };
+
+        if (data !== null) {
+            options.body = JSON.stringify(data);
+        }
+
+        const response = await fetch(url, options);
+        const responseText = await response.text();
+
+        let result;
+
+        try {
+            result = JSON.parse(responseText);
+        } catch (error) {
+            console.error('API returned non-JSON response:', {
+                url: url,
+                status: response.status,
+                response: responseText.substring(0, 1000)
+            });
+
+            throw new Error(
+                '服务器没有返回有效 JSON，HTTP 状态码：' + response.status +
+                '。请查看浏览器控制台。'
             );
         }
 
-        // 标签管理
-        const tagInputs = document.querySelectorAll('.tag-input');
-        const tagsJsonField = document.getElementById('tags_json');
-        const tagsContainer = document.getElementById('tags-container');
-        
-        // 初始化标签显示
-        function updateTagsDisplay() {
-            tagsContainer.innerHTML = '';
-            try {
-                const tags = JSON.parse(tagsJsonField.value);
-                tags.forEach((tag, index) => {
-                    if (!tag) return;
-                    const tagElement = document.createElement('div');
-                    tagElement.className = 'badge bg-primary d-flex align-items-center';
-                    tagElement.style.fontSize = '14px';
-                    const tagSpan = document.createElement('span');
-                    tagSpan.className = 'me-2';
-                    tagSpan.textContent = tag;
-                    tagElement.appendChild(tagSpan);
-                    tagsContainer.appendChild(tagElement);
-                });
-            } catch (e) {
-                console.error('解析标签出错:', e);
-            }
+        if (!response.ok || !result.success) {
+            throw new Error(result.message || '请求失败');
         }
-        
-        // 收集所有输入框的标签，去重、去空、限制长度
-        function collectTags() {
-            const tags = [];
-            tagInputs.forEach(input => {
-                let val = input.value.trim();
-                if (val && val.length <= 20 && !tags.includes(val)) {
-                    tags.push(val);
-                }
-            });
-                tagsJsonField.value = JSON.stringify(tags);
-                updateTagsDisplay();
+
+        return result;
+    }
+
+    function renderTemplateList() {
+        templateSelect.innerHTML = '<option value="">选择简介模板</option>';
+        managedSelect.innerHTML = '';
+
+        templates.forEach(function(template) {
+            const option = document.createElement('option');
+            option.value = template.id;
+            option.textContent = template.name +
+                (template.id === defaultTemplateId ? '（默认）' : '');
+
+            templateSelect.appendChild(option.cloneNode(true));
+            managedSelect.appendChild(option);
+        });
+    }
+
+    async function loadTemplates() {
+        const result = await apiRequest(api);
+    
+        templates = result.templates || [];
+        defaultTemplateId = result.default_template_id;
+    
+        renderTemplateList();
+    
+        if (defaultTemplateId) {
+            templateSelect.value = defaultTemplateId;
         }
-        
-        // 绑定输入事件
-        tagInputs.forEach(input => {
-            input.addEventListener('input', collectTags);
+    }
+
+    function selectManagedTemplate(templateId) {
+        const template = templates.find(function(item) {
+            return item.id === templateId;
         });
 
-        // 初始化时同步一次
-        collectTags();
+        currentTemplateId = template ? template.id : null;
 
-        // 提交前收集一次，防止遗漏
-        const form = tagsJsonField.closest('form');
-        if (form) {
-            form.addEventListener('submit', function(e) {
-                collectTags();
-            });
+        nameInput.value = template ? template.name : '';
+        contentInput.value = template ? template.content : '';
+
+        deleteButton.disabled = !template;
+        defaultButton.disabled = !template;
+    }
+
+    templateSelect.addEventListener('change', function() {
+        const template = templates.find(function(item) {
+            return item.id === this.value;
+        }, this);
+
+        if (template) {
+            descriptionInput.value = template.content;
+            previewContainer.hidden = true;
+            updateDescriptionLimitHint();
         }
-        
-        // 封面处理模式切换
-        const coverModeSwitch = document.getElementById('cover-mode-switch');
-        const toggleCoverModeBtn = document.getElementById('toggle-cover-mode');
-        
-        if (toggleCoverModeBtn) {
-            toggleCoverModeBtn.addEventListener('click', function() {
-                const newMode = coverModeSwitch.checked ? 'crop' : 'pad';
-                
-                fetch('{{ url_for("update_cover_mode") }}', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                    },
-                    body: JSON.stringify({
-                        mode: newMode,
-                        task_id: '{{ task.id }}'
-                    })
-                })
-                .then(response => response.json())
-                .then(data => {
-                    if (data.success) {
-                        // 刷新页面以显示新封面
-                        location.reload();
-                    } else {
-                        alert('更新封面处理模式失败: ' + data.message);
-                    }
-                })
-                .catch(error => {
-                    console.error('更新封面处理模式出错:', error);
-                    alert('更新失败: ' + error);
-                });
-            });
-        }
-        
-        updateTagsDisplay();
     });
+
+    manageButton.addEventListener('click', function() {
+        renderTemplateList();
+        selectManagedTemplate(managedSelect.value || defaultTemplateId);
+        modal.show();
+    });
+
+    managedSelect.addEventListener('change', function() {
+        selectManagedTemplate(this.value);
+    });
+
+    newButton.addEventListener('click', function() {
+        currentTemplateId = null;
+        managedSelect.value = '';
+        nameInput.value = '';
+        contentInput.value = '';
+
+        deleteButton.disabled = true;
+        defaultButton.disabled = true;
+
+        nameInput.focus();
+    });
+
+    saveButton.addEventListener('click', async function() {
+        const name = nameInput.value.trim();
+        const content = contentInput.value;
+
+        if (!name) {
+            alert('请输入模板名称');
+            return;
+        }
+
+        try {
+            let result;
+
+            if (currentTemplateId) {
+                result = await apiRequest(
+                    api + '/' + currentTemplateId,
+                    'PUT',
+                    {
+                        name: name,
+                        content: content
+                    }
+                );
+            } else {
+                result = await apiRequest(
+                    api,
+                    'POST',
+                    {
+                        name: name,
+                        content: content
+                    }
+                );
+
+                currentTemplateId = result.template.id;
+            }
+
+            await loadTemplates();
+
+            managedSelect.value = currentTemplateId;
+            selectManagedTemplate(currentTemplateId);
+
+            alert('模板保存成功');
+        } catch (error) {
+            alert(error.message);
+        }
+    });
+
+    deleteButton.addEventListener('click', async function() {
+        if (!currentTemplateId || !confirm('确定删除这个模板吗？')) {
+            return;
+        }
+
+        try {
+            await apiRequest(
+                api + '/' + currentTemplateId,
+                'DELETE'
+            );
+
+            currentTemplateId = null;
+
+            await loadTemplates();
+            selectManagedTemplate('');
+
+            alert('模板已删除');
+        } catch (error) {
+            alert(error.message);
+        }
+    });
+
+    defaultButton.addEventListener('click', async function() {
+        if (!currentTemplateId) {
+            return;
+        }
+
+        try {
+            await apiRequest(
+                api + '/' + currentTemplateId + '/default',
+                'POST',
+                {}
+            );
+
+            await loadTemplates();
+
+            managedSelect.value = currentTemplateId;
+            selectManagedTemplate(currentTemplateId);
+
+            alert('默认模板设置成功');
+        } catch (error) {
+            alert(error.message);
+        }
+    });
+
+    previewButton.addEventListener('click', function () {
+        const renderedText = renderDescription(descriptionInput.value);
+        const result = truncateDescription(renderedText);
+
+        previewContent.textContent = result.text;
+        previewContainer.hidden = false;
+
+        updateDescriptionHint(result);
+    });
+
+    document.getElementById('close-description-preview')
+        .addEventListener('click', function() {
+            previewContainer.hidden = true;
+        });
+
+    // Tag management
+    const tagInputs = document.querySelectorAll('.tag-input');
+    const tagsJsonField = document.getElementById('tags_json');
+    const tagsContainer = document.getElementById('tags-container');
+
+    function updateTagsDisplay() {
+        tagsContainer.innerHTML = '';
+
+        try {
+            const tags = JSON.parse(tagsJsonField.value);
+
+            tags.forEach(function(tag) {
+                if (!tag) return;
+
+                const tagElement = document.createElement('div');
+                tagElement.className = 'badge bg-primary d-flex align-items-center';
+                tagElement.style.fontSize = '14px';
+
+                const tagSpan = document.createElement('span');
+                tagSpan.className = 'me-2';
+                tagSpan.textContent = tag;
+
+                tagElement.appendChild(tagSpan);
+                tagsContainer.appendChild(tagElement);
+            });
+        } catch (error) {
+            console.error('解析标签出错:', error);
+        }
+    }
+
+    function collectTags() {
+        const tags = [];
+
+        tagInputs.forEach(function(input) {
+            const val = input.value.trim();
+
+            if (val && val.length <= 20 && !tags.includes(val)) {
+                tags.push(val);
+            }
+        });
+
+        tagsJsonField.value = JSON.stringify(tags);
+        updateTagsDisplay();
+    }
+
+    tagInputs.forEach(function(input) {
+        input.addEventListener('input', collectTags);
+    });
+
+    collectTags();
+
+    const form = tagsJsonField.closest('form');
+
+    if (form) {
+        form.addEventListener('submit', function() {
+            collectTags();
+        });
+    }
+
+    // Cover processing mode
+    const coverModeSwitch = document.getElementById('cover-mode-switch');
+    const toggleCoverModeBtn = document.getElementById('toggle-cover-mode');
+
+    if (toggleCoverModeBtn) {
+        toggleCoverModeBtn.addEventListener('click', function() {
+            const newMode = coverModeSwitch.checked ? 'crop' : 'pad';
+
+            fetch('{{ url_for("update_cover_mode") }}', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    mode: newMode,
+                    task_id: '{{ task.id }}'
+                })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    location.reload();
+                } else {
+                    alert('更新封面处理模式失败: ' + data.message);
+                }
+            })
+            .catch(error => {
+                console.error('更新封面处理模式出错:', error);
+                alert('更新失败: ' + error);
+            });
+        });
+    }
+
+    updateTagsDisplay();
+
+    loadTemplates().catch(function(error) {
+        console.error('加载简介模板失败:', error);
+    });
+});
+
 </script>
 {% endblock %}
 

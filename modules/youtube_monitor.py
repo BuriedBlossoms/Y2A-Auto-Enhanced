@@ -1526,26 +1526,38 @@ class YouTubeMonitor:
             if not video_ids:
                 return []
             
-            # 获取视频详细信息
+            # 获取视频详细信息，分批处理，每批最多50个
+            videos = []
+
             if self.youtube is None:
                 logger.error(f"频道 {channel_id} YouTube API 对象为 None")
                 return []
-            videos_request = self.youtube.videos().list(
-                part='id,snippet,statistics,contentDetails,liveStreamingDetails',
-                id=','.join(video_ids)
-            )
-            videos_response = self._execute_with_retry(videos_request, f'videos.list (channel {channel_id})')
-            
-            videos = videos_response['items']
-            
+
+            for i in range(0, len(video_ids), 50):
+                batch_ids = video_ids[i:i + 50]
+
+                videos_request = self.youtube.videos().list(
+                    part='id,snippet,statistics,contentDetails,liveStreamingDetails',
+                    id=','.join(batch_ids)
+                )
+
+                videos_response = self._execute_with_retry(
+                    videos_request,
+                    f'videos.list (channel {channel_id}, batch {i // 50 + 1})'
+                )
+
+                videos.extend(videos_response.get('items', []))
+
+            logger.info(f"频道 {channel_id} 成功获取 {len(videos)} 个视频详细信息")
+
             # 历史搬运模式需要按时间正序排列（从最老到最新）
             channel_mode = config.get('channel_mode', 'latest')
             if channel_mode == 'historical':
-                # 按发布时间正序排列（最老的在前）
                 videos.sort(key=lambda x: x['snippet']['publishedAt'])
-                logger.info(f"历史搬运模式：已按时间正序排列视频（从最老到最新）")
-            
+                logger.info("历史搬运模式：已按时间正序排列视频（从最老到最新）")
+
             return videos
+
                     
         except Exception as e:
             logger.error(f"频道播放列表获取失败 {channel_id}: {str(e)}")

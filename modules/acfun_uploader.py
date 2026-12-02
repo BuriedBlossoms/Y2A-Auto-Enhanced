@@ -846,10 +846,8 @@ class AcfunUploader:
         ok, payload_or_err, _, _ = _submit_create_douga(desc)
         return ok, payload_or_err
     
-    def upload_video(self, video_file_path, cover_file_path, title, description, tags, 
-                     partition_id, original_url=None, original_uploader=None, 
-                     original_upload_date=None, upload_append_repost_notice=True,
-                     task_id=None, cover_mode='crop',
+    def upload_video(self, video_file_path, cover_file_path, title, description, tags,
+                     partition_id, task_id=None, cover_mode='crop',
                      cancel_event=None):
         """
         上传视频到AcFun
@@ -861,10 +859,6 @@ class AcfunUploader:
             description (str): 视频描述
             tags (list): 标签列表
             partition_id (str): AcFun分区ID
-            original_url (str, optional): 原始视频URL
-            original_uploader (str, optional): 原始上传者
-            original_upload_date (str, optional): 原始上传日期
-            upload_append_repost_notice (bool, optional): 转载时是否追加固定声明
             task_id (str, optional): 任务ID
             cover_mode (str): 封面处理模式，'crop'表示裁剪，'pad'表示添加黑边
             
@@ -908,17 +902,11 @@ class AcfunUploader:
             max_desc = ACFUN_DESCRIPTION_LIMIT
             max_fans_only_desc = 233
 
-            full_description = build_upload_description(
-                base_desc=description,
-                original_url=original_url or "",
-                original_uploader=original_uploader or "",
-                original_upload_date=original_upload_date or "",
-                append_repost_notice=bool(upload_append_repost_notice),
-                max_len=max_desc
-            )
+            full_description = (description or "").strip()
+            full_description = full_description[:max_desc]
 
             # 判断视频创作类型
-            creation_type = 1 if original_url else 3  # 1:转载, 3:原创
+            creation_type = 1 # 1:转载, 3:原创
             
             # 创建投稿
             success, result = self.create_douga(
@@ -929,7 +917,6 @@ class AcfunUploader:
                 desc=full_description,
                 tags=tags,
                 creation_type=creation_type,
-                original_url=original_url or "",
                 cancel_event=cancel_event
             )
 
